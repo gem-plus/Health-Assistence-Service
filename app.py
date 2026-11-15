@@ -11,7 +11,7 @@ std = np.array(cfg["normalize_std"], dtype=np.float32).reshape(3, 1, 1)
 sess = ort.InferenceSession("model.onnx", providers=["CPUExecutionProvider"])
 
 app = FastAPI()
-API_KEY = os.environ.get("SPACE_API_KEY")
+API_KEY = os.environ.get("MODEL_API_KEY")
 
 def preprocess(img: Image.Image) -> np.ndarray:
     size = cfg["img_size"]
