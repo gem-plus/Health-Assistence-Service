@@ -1,95 +1,56 @@
 # Health-Assistence-Service
 
-A small FastAPI service that accepts an image and returns class probabilities
-from an ONNX image-classification model. The seven output labels are configured
-in [`preprocessing_config.json`](./preprocessing_config.json).
+CPU-only FastAPI service for an ONNX ResNet18 skin-lesion screening model. It is an academic screening aid, not a medical device or diagnosis.
 
-> **Important:** This service returns model predictions, not a medical
-> diagnosis. Do not use it to make clinical decisions.
-
-## Requirements
-
-- Python 3
-- The packages listed in [`requirements.txt`](./requirements.txt)
-
-The ONNX model (`model.onnx`) and preprocessing configuration must be available
-in the working directory when the service starts.
-
-## Run locally
-
-From the repository root:
+## Setup
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-# Optional: enable Bearer-token authentication
-export SPACE_API_KEY='your-secret'
-uvicorn app:app --host 0.0.0.0 --port 8000
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app:app --host 0.0.0.0 --port 8001
 ```
 
-The API is then available at `http://localhost:8000`. Interactive API
-documentation is available at `http://localhost:8000/docs`.
+The checked-in `model.onnx` and `preprocessing_config.json` must remain together. The service loads one CPU ONNX session when it starts.
+
+To require authentication, set `MODEL_API_KEY` in the service environment. Do not commit it.
+
+```bash
+curl -X POST http://localhost:8001/predict \
+  -H "Authorization: Bearer $MODEL_API_KEY" \
+  -F "file=@lesion.jpg"
+```
 
 ## API
 
-### `GET /health`
+`GET /health` returns `{"status": "ok"}`.
 
-Returns a basic service health response:
+`POST /predict` accepts a JPEG or PNG in multipart field `file`, up to 5 MB. If `MODEL_API_KEY` is set, it requires `Authorization: Bearer <MODEL_API_KEY>`. It returns configured class probabilities in this fixed order: `akiec`, `bcc`, `bkl`, `df`, `mel`, `nv`, `vasc`.
 
 ```json
-{"status": "ok"}
+{"probabilities":{"akiec":0.01,"bcc":0.02,"bkl":0.03,"df":0.01,"mel":0.04,"nv":0.87,"vasc":0.02}}
 ```
 
-### `POST /predict`
+Images are converted to RGB, resized and normalized using values from `preprocessing_config.json`, then sent as float32 NCHW tensors. No uploaded images are stored.
 
-Submit an image as multipart form data in a field named `file`:
+## Batch predictions
 
 ```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Authorization: Bearer $SPACE_API_KEY" \
-  -F "file=@image.jpg"
+python predict_folder.py path/to/images
 ```
 
-Set `SPACE_API_KEY` in the service environment to require the matching Bearer
-token. If the variable is unset or empty, prediction requests are not
-authenticated. `/health` is public either way.
+It prints one JSON object per JPEG/PNG with the filename, predicted class, and all probabilities.
 
-A successful response contains probabilities keyed by the configured labels:
+## Testing
 
-```json
-{
-  "probabilities": {
-    "akiec": 0.01,
-    "bcc": 0.02,
-    "bkl": 0.03,
-    "df": 0.01,
-    "mel": 0.04,
-    "nv": 0.87,
-    "vasc": 0.02
-  }
-}
+```bash
+pytest
 ```
 
-The probabilities are model outputs and are not, by themselves, a measure of
-clinical certainty.
+## Baseline performance
 
-## Image preprocessing
+On a held-out test set of 1,503 images, the baseline ResNet18 achieved about 85.7% accuracy. Recall: akiec 73.5%, bcc 85.7%, bkl 74.5%, df 76.5%, mel 71.3%, nv 90.5%, vasc 95.5%. In particular, roughly one in three melanomas were missed, often classified as benign `nv`; do not use outputs for clinical decisions.
 
-The service converts uploaded images to RGB, resizes them to the configured
-square image size (224 pixels), scales pixel values to `[0, 1]`, then applies
-the configured per-channel mean and standard deviation. It sends the resulting
-batch-first, channel-first tensor to the ONNX model using the input name
-`image`.
+## Render
 
-## Audit notes
-
-- Authentication is opt-in: deployments exposed to untrusted networks should
-  set `SPACE_API_KEY` and use HTTPS.
-- Upload size and image format are not explicitly restricted in the application.
-  Apply appropriate request-size limits at the hosting layer.
-- Invalid image data is not converted into a consistent client error response
-  and may result in a server error.
-- The model and configuration are loaded from relative paths at startup, so
-  launch the service with the repository root as its working directory.
-- Dependency versions are not pinned in `requirements.txt`.
+Use build command `pip install -r requirements.txt`, start command `uvicorn app:app --host 0.0.0.0 --port $PORT`, and Python 3.11. Configure `MODEL_API_KEY` in Render's dashboard. The free tier may take 30–60 seconds to wake on its first request.
