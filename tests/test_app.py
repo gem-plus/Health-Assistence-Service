@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+import numpy as np
 from PIL import Image
 
 import app as service
@@ -15,6 +16,34 @@ def image_bytes(image_format: str = "PNG") -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", (8, 8), color="red").save(buffer, format=image_format)
     return buffer.getvalue()
+
+
+def test_preprocess_uses_bilinear_resize() -> None:
+    """Keep serving preprocessing bit-for-bit aligned with torchvision training."""
+    height, width = 37, 61
+    row_gradient = np.linspace(0, 255, width, dtype=np.float32)
+    column_gradient = np.linspace(0, 255, height, dtype=np.float32)[:, None]
+    pixels = np.stack(
+        (
+            np.broadcast_to(row_gradient, (height, width)),
+            np.broadcast_to(column_gradient, (height, width)),
+            (3 * np.broadcast_to(row_gradient, (height, width))
+             + 5 * np.broadcast_to(column_gradient, (height, width))) % 256,
+        ),
+        axis=-1,
+    ).astype(np.uint8)
+    image = Image.fromarray(pixels, mode="RGB")
+
+    actual = service.preprocess(image)
+    resized = image.resize((service.CONFIG["img_size"], service.CONFIG["img_size"]), Image.BILINEAR)
+    expected = np.asarray(resized, dtype=np.float32).transpose(2, 0, 1) / 255.0
+    expected = ((expected - service.MEAN) / service.STD)[None, ...].astype(np.float32)
+    bicubic = image.resize((service.CONFIG["img_size"], service.CONFIG["img_size"]), Image.BICUBIC)
+    bicubic_tensor = np.asarray(bicubic, dtype=np.float32).transpose(2, 0, 1) / 255.0
+    bicubic_tensor = ((bicubic_tensor - service.MEAN) / service.STD)[None, ...].astype(np.float32)
+
+    assert np.allclose(actual, expected, atol=1e-6)
+    assert not np.allclose(actual, bicubic_tensor, atol=1e-6)
 
 
 @pytest.fixture

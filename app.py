@@ -46,6 +46,7 @@ app = FastAPI(lifespan=lifespan)
 def preprocess(image: Image.Image) -> np.ndarray:
     """Convert a PIL image into the NCHW tensor expected by the model."""
     size = CONFIG["img_size"]
+    # Training used torchvision Resize's PIL bilinear interpolation; changing it breaks parity.
     rgb_image = image.convert("RGB").resize((size, size), Image.BILINEAR)
     pixels = np.asarray(rgb_image, dtype=np.float32) / 255.0
     channels_first = pixels.transpose(2, 0, 1)
