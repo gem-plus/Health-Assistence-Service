@@ -19,5 +19,4 @@ parity_samples/
 # Trained model weights
 *.pt
 *.pth
-*.onnx
 *.py[cod]
